@@ -1,0 +1,9 @@
+{
+  "mode": "read_only_and_simulation",
+  "fireplay": {
+    "live_read_only": true,
+    "live_processing": false,
+    "live_publication": false,
+    "assignee_ids": []
+  }
+}

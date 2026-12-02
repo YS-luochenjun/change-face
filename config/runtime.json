@@ -1,0 +1,39 @@
+{
+  "python_version": "3.12.13",
+  "facefusion_version": "3.9.2",
+  "facefusion_commit": "decc6c9d8f8e014878624452c6e8fe208726b4ec",
+  "archives": {
+    "uv": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.11.0/uv-x86_64-pc-windows-msvc.zip",
+      "sha256": "e21d00b172df83531564a95e75a2bdc0c59b471dbb3515f0c1b4d6ef657dc451",
+      "directory": "uv",
+      "marker": "uv.exe"
+    },
+    "facefusion": {
+      "url": "https://codeload.github.com/facefusion/facefusion/zip/decc6c9d8f8e014878624452c6e8fe208726b4ec",
+      "sha256": "ae32b4121612990f99c486700f34d8f102eb14c5ec9a9935f5f3b6826ab0e823",
+      "directory": "facefusion-decc6c9d8f8e014878624452c6e8fe208726b4ec",
+      "marker": "facefusion.py"
+    },
+    "ffmpeg": {
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip",
+      "sha256": "04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4",
+      "directory": "ffmpeg-7.1.1-essentials_build",
+      "marker": "bin/ffmpeg.exe"
+    }
+  },
+  "models": [
+    ["models-3.0.0", "2dfan4", "a948738e", "678c6fa539d52335a31c980feefdf4a6e02d781d83dce00af8a894f114557285"],
+    ["models-3.0.0", "arcface_w600k_r50", "1f5fefb8", "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1"],
+    ["models-3.0.0", "bisenet_resnet_34", "35d17a50", "4a0b8c958a3c938913bd06a8365dbb3c8761afba6ecbf0d14b3b1f77eb230c96"],
+    ["models-3.0.0", "fairface", "10d79769", "b176b1e4b0739496e7943af7ba4ff306271fecf837bca5ec5d9a48201959db37"],
+    ["models-3.0.0", "fan_68_5", "95c4a198", "ea05f7d9d014ae1d9cdc6e9c72643d8f00d198b5db3fdd384148ddff499a613e"],
+    ["models-3.0.0", "kim_vocal_2", "c965a055", "fbde1fd7d35a6b1785add2225ce03255a01ccef6c8a5fb7b2ccd4e0c1e9097f7"],
+    ["models-3.0.0", "yoloface_8n", "f9a0382f", "821cdbb1e65fbbabdde7dd0933f754797a343e56fd962729c61ffcefcd135929"],
+    ["models-3.1.0", "xseg_1", "f207afe3", "c4d1498b8a03b5fe2a3a5d2ef2a0402ab03bd51edaf5b2d8d5fb764702a97dd3"],
+    ["models-3.3.0", "hyperswap_1a_256", "79e50d4b", "c0e98a8a03a238f461ed3d2570e426b49f46745ee400854a60dceeb70c246add"],
+    ["models-3.3.0", "nsfw_1", "f602d1c5", "3debfd72763bc931dd308f57d1e9299ae13bb309d14ddbdc17ce8f1fd42f96af"],
+    ["models-3.3.0", "nsfw_2", "c7fa5fe2", "5aae1806ce44e3c27fab0a7d44eed581dd25ca71a4387ff809a191c98239c1be"],
+    ["models-3.3.0", "nsfw_3", "633a3b02", "778139fb930240ac39812a1480295bfc5dc2cec8a8e46ee6b453481d600c0fa2"]
+  ]
+}
