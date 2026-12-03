@@ -23,11 +23,18 @@ def evidence_version(code, summary):
 
 
 class Ledger:
-    def __init__(self, path):
+    def __init__(self, path, *, read_only=False):
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, timeout=10)
+        if read_only:
+            if not path.is_file():
+                raise ValueError("No requirement ledger; ingest the requirement first")
+            self.connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.connection = sqlite3.connect(path, timeout=10)
         self.connection.row_factory = sqlite3.Row
+        if read_only:
+            return
         self.connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS requirements (
@@ -69,7 +76,7 @@ class Ledger:
             raise ValueError("Missing items list; query failures must not be treated as empty")
         counts = {"new": 0, "updated": 0, "evidence_added": 0, "unchanged": 0, "stale": 0}
         fields = (
-            "title", "description", "assetType", "aiMode", "quantity", "locales",
+            "title", "description", "refText", "assetType", "aiMode", "quantity", "locales",
             "priority", "requestDate", "status", "canBindMaterials",
             "canUpdateStatus",
         )
@@ -81,6 +88,11 @@ class Ledger:
                     raise ValueError("Requirement identity is incomplete")
                 timestamp = parse_revision(revision)
                 summary = {key: item[key] for key in fields if key in item}
+                description = summary.get("description")
+                if payload["view"] == "summary" and (
+                    description is None or (isinstance(description, str) and not description.strip())
+                ):
+                    summary.pop("description", None)
                 current = self.connection.execute(
                     "SELECT * FROM requirements WHERE id=?", (requirement_id,)
                 ).fetchone()
@@ -110,6 +122,17 @@ class Ledger:
                 self.event(requirement_id, revision, "version_seen", summary)
         return {"mode": "local_read_only", "counts": counts}
 
+    def current_requirement(self, requirement_id, revision, version):
+        timestamp = parse_revision(revision)
+        current = self.connection.execute(
+            "SELECT id,revision,code,summary,assessment FROM requirements WHERE id=?", (requirement_id,)
+        ).fetchone()
+        if current is None or parse_revision(current["revision"]) != timestamp:
+            raise ValueError("Unknown requirement or stale revision")
+        if version != evidence_version(current["code"], json.loads(current["summary"])):
+            raise ValueError("Missing or stale evidence_version; read the current report")
+        return current
+
     def assess(self, assessment):
         requirement_id = assessment["requirement_id"]
         revision = assessment["revision"]
@@ -127,13 +150,7 @@ class Ledger:
         )
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
-            current = self.connection.execute(
-                "SELECT revision,code,summary,assessment FROM requirements WHERE id=?", (requirement_id,)
-            ).fetchone()
-            if current is None or parse_revision(current["revision"]) != parse_revision(revision):
-                raise ValueError("Unknown requirement or stale revision")
-            if version != evidence_version(current["code"], json.loads(current["summary"])):
-                raise ValueError("Missing or stale evidence_version; read the current report")
+            current = self.current_requirement(requirement_id, revision, version)
             if current["assessment"] != evidence:
                 self.connection.execute(
                     "UPDATE requirements SET state=?,assessment=? WHERE id=?",

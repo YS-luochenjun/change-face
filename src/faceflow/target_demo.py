@@ -1,54 +1,75 @@
-import base64
 import json
 import tempfile
 from pathlib import Path
 from time import perf_counter
 
-from .pfr import associate_crops, check_images, pfr_endpoint
-from .presets import resolve_preset
+from .pfr import PfrClient, pfr_endpoint, screen_candidates
+from .presets import DEFAULT_PRESET_ID, DEMO_ACTOR_ID, DEMO_BYSTANDER_ID, resolve_preset
+from .preview import run_preview
 from .runtime import prepare_demo_runtime, render_demo
 from .shots import extract_shots
 
 
-def screen_candidates(endpoint, directory, candidates):
-    batches = [candidates[offset:offset + 10] for offset in range(0, len(candidates), 10)]
-    associated = []
-    for number, batch in enumerate(batches, 1):
-        receipt = check_images(endpoint, [{
-            "client_id": candidate["client_id"],
-            "image_base64": base64.b64encode((directory / candidate["crop"]).read_bytes()).decode("ascii"),
-            "mime_type": "image/png",
-        } for candidate in batch])
-        name = "pfr-receipt.json" if len(batches) == 1 else f"pfr-receipt-{number:02d}.json"
-        (directory / name).write_text(json.dumps(receipt, indent=2), encoding="utf-8")
-        associated.append(associate_crops(receipt, batch))
-    profiles = {result["profile_id"] for result in associated}
-    if len(profiles) != 1:
-        raise ValueError("Expected a single PFR recognition profile across non-empty batches")
-    locations = {
-        "profile_id": profiles.pop(),
-        "candidates": [candidate for result in associated for candidate in result["candidates"]],
-        "disposition": "review_required",
-    }
-    (directory / "pfr-locations.json").write_text(json.dumps(locations, indent=2), encoding="utf-8")
-    return len(batches)
+def create_preview_fixture(runtime, directory):
+    source = directory / "synthetic-video.mp4"
+    actor, _ = resolve_preset(runtime.root, DEMO_ACTOR_ID)
+    bystander, _ = resolve_preset(runtime.root, DEMO_BYSTANDER_ID)
+    runtime.run([
+        runtime.bin / "ffmpeg.exe", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-loop", "1", "-framerate", "12", "-t", "1", "-i", actor,
+        "-loop", "1", "-framerate", "12", "-t", "1", "-i", bystander,
+        "-f", "lavfi", "-t", "2", "-i", "sine=frequency=440:sample_rate=44100",
+        "-filter_complex",
+        "[0:v]scale=288:288,split[a][b];[1:v]scale=288:288,split[c][d];"
+        "[a][c]hstack,pad=768:384:96:48:black[first];[d][b]hstack,pad=768:384:96:48:white[second];"
+        "[first][second]concat=n=2:v=1:a=0[video]",
+        "-map", "[video]", "-map", "2:a:0", "-r", "12", "-c:v", "libx264",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", source,
+    ], directory / "fixture.log", 60)
+    return source
 
 
-def run_target_demo(root, live_pfr=False, preset_id="default"):
-    runtime, fixtures = prepare_demo_runtime(root)
+def run_preview_demo(root, track_presets=None, *, defer_render=False):
+    runtime, _ = prepare_demo_runtime(root)
+    parent = runtime.root / "runs/demo/media"
+    parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="SIM-PREVIEW-", dir=parent))
+    source = create_preview_fixture(runtime, directory)
+
+    def screen(check, batch_directory, candidates, *, crop_directory):
+        def synthetic_hits(images):
+            return {"structuredContent": {"recognition_profile_id": "simulation-only", "items": [
+                {
+                    "index": index, "client_id": image["client_id"], "status": "SUCCEEDED",
+                    "is_public_figure": True, "reason": "HIGH_CONFIDENCE_MATCH",
+                } for index, image in enumerate(images)
+            ]}}
+
+        return screen_candidates(synthetic_hits, batch_directory, candidates, crop_directory=crop_directory)
+
+    return run_preview(
+        root, source, simulated_screen=screen, defer_render=defer_render,
+        track_presets={1: "portrait-01", 2: "portrait-02"} | (track_presets or {}),
+    )
+
+
+def run_target_demo(root, live_pfr=False, preset_id=DEFAULT_PRESET_ID):
+    runtime, _ = prepare_demo_runtime(root)
     replacement, replacement_info = resolve_preset(runtime.root, preset_id)
     parent = runtime.root / "runs/demo/media"
     parent.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="SIM-TARGETS-", dir=parent))
     target = directory / "input.mp4"
-    bystander = fixtures / "synthetic_default.png"
+    actor, _ = resolve_preset(runtime.root, DEMO_ACTOR_ID)
+    bystander, _ = resolve_preset(runtime.root, DEMO_BYSTANDER_ID)
     runtime.run([
         runtime.bin / "ffmpeg.exe", "-hide_banner", "-loglevel", "error",
-        "-loop", "1", "-framerate", "12", "-t", "1.25", "-i", fixtures / "synthetic_actor.png",
+        "-loop", "1", "-framerate", "12", "-t", "1.25", "-i", actor,
         "-loop", "1", "-framerate", "12", "-t", "1.25", "-i", bystander,
         "-filter_complex",
-        "[0:v]scale=384:384,split[a][b];[1:v]scale=384:384,split[c][d];"
-        "[a][c]hstack,trim=end_frame=9[first];[d][b]hstack[second];"
+        "[0:v]scale=288:288,split[a][b];[1:v]scale=288:288,split[c][d];"
+        "[a][c]hstack,pad=768:384:96:48:black,trim=end_frame=9[first];"
+        "[d][b]hstack,pad=768:384:96:48:white[second];"
         "[first][second]concat=n=2:v=1:a=0[video]",
         "-map", "[video]", "-r", "12", "-c:v", "libx264", "-pix_fmt", "yuv420p", target,
     ], directory / "fixture.log", 60)
@@ -69,7 +90,8 @@ def run_target_demo(root, live_pfr=False, preset_id="default"):
     batch_count = 0
     if live_pfr:
         started = perf_counter()
-        batch_count = screen_candidates(pfr_endpoint(runtime.root), directory, candidates)
+        client = PfrClient(pfr_endpoint(runtime.root))
+        _, batch_count = screen_candidates(client.check_images, directory, candidates)
         timings["pfr"] = round(perf_counter() - started, 3)
 
     started = perf_counter()

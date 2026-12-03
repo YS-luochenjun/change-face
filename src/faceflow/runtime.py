@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .presets import resolve_preset
+from .presets import DEFAULT_PRESET_ID, DEMO_ACTOR_ID, resolve_preset
 
 
 class LocalRuntime:
@@ -57,27 +57,20 @@ class LocalRuntime:
             raise ValueError(f"Local command exited with {completed.returncode}; see {log}")
 
 
-DEMO_IMAGES = {
-    "synthetic_actor.png": "8227935f1cd78013992f4f55b90dcc7ef6309802416e86ae64a1efa155edd0be",
-    "synthetic_default.png": "1e77396252af29e057d0e5c06dfd72d20fc46703cf5b2f31a519871a9993defa",
-}
-
-
 def prepare_demo_runtime(root):
     runtime = LocalRuntime(root)
     if runtime.missing():
         raise ValueError("Local runtime incomplete. Run setup.ps1 first.")
-    fixtures = runtime.root / "fixtures/demo"
-    for name, expected in DEMO_IMAGES.items():
-        if hashlib.sha256((fixtures / name).read_bytes()).hexdigest() != expected:
-            raise ValueError(f"Synthetic fixture checksum mismatch: {name}")
-    return runtime, fixtures
+    return runtime, runtime.root / "fixtures/demo"
 
 
-def render_demo(runtime, directory, target, source, selection=()):
+def render_demo(runtime, directory, target, source, selection=(), *, anchors=None):
     output = directory / "output.mp4"
+    entry = [runtime.engine / "facefusion.py"] if anchors is None else [
+        Path(__file__).with_name("preview_worker.py"), runtime.engine, anchors, "render",
+    ]
     runtime.run([
-        runtime.python, "-X", "utf8", "-B", "-s", runtime.engine / "facefusion.py", "headless-run",
+        runtime.python, "-X", "utf8", "-B", "-s", *entry, "headless-run",
         "--source-paths", source,
         "--target-path", target, "--output-path", output,
         "--temp-path", directory / "temp", "--jobs-path", directory / "jobs",
@@ -90,11 +83,12 @@ def render_demo(runtime, directory, target, source, selection=()):
     return output
 
 
-def run_media_demo(root, preset_id="default"):
-    runtime, fixtures = prepare_demo_runtime(root)
+def run_media_demo(root, preset_id=DEFAULT_PRESET_ID):
+    runtime, _ = prepare_demo_runtime(root)
     from .engine import run_demo
 
     replacement, replacement_info = resolve_preset(runtime.root, preset_id)
+    actor, _ = resolve_preset(runtime.root, DEMO_ACTOR_ID)
     simulation = run_demo(runtime.root / "runs/demo")
     parent = runtime.root / "runs/demo/media"
     parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +107,7 @@ def run_media_demo(root, preset_id="default"):
     target = directory / "input.mp4"
     runtime.run([
         runtime.bin / "ffmpeg.exe", "-hide_banner", "-loglevel", "error",
-        "-loop", "1", "-framerate", "12", "-i", fixtures / "synthetic_actor.png",
+        "-loop", "1", "-framerate", "12", "-i", actor,
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
         "-t", "1", "-vf", "scale=384:384", "-c:v", "libx264",
         "-pix_fmt", "yuv420p", "-c:a", "aac", target,

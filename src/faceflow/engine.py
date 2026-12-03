@@ -11,7 +11,6 @@ from .runtime import LocalRuntime
 
 
 def doctor(root):
-    settings = json.loads((root / "config" / "settings.json").read_text(encoding="utf-8"))
     runtime = LocalRuntime(root)
     facefusion = runtime.engine
     metadata = facefusion / "facefusion" / "metadata.py"
@@ -27,7 +26,7 @@ def doctor(root):
                 break
     missing = runtime.missing()
     return {
-        "mode": settings["mode"],
+        "mode": "read_only_and_simulation",
         "python": sys.executable,
         "facefusion_root": str(facefusion),
         "facefusion_source_present": (facefusion / "facefusion.py").is_file(),

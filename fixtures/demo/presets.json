@@ -1,5 +1,4 @@
 [
-  {"id": "default", "image": "synthetic_default.png", "label": "原版默认头像"},
   {"id": "portrait-01", "image": "presets/portrait-01.png", "presentation": "female", "age": "young", "look": "east_asian", "face_shape": "oval"},
   {"id": "portrait-02", "image": "presets/portrait-02.png", "presentation": "male", "age": "young", "look": "deep", "face_shape": "angular"},
   {"id": "portrait-03", "image": "presets/portrait-03.png", "presentation": "female", "age": "middle", "look": "fair", "face_shape": "angular"},

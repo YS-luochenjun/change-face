@@ -9,6 +9,9 @@ FILTER_CHOICES = {
     "look": ("east_asian", "deep", "fair", "olive"),
     "face_shape": ("round", "oval", "narrow", "angular"),
 }
+DEFAULT_PRESET_ID = "portrait-01"
+DEMO_ACTOR_ID = "portrait-25"
+DEMO_BYSTANDER_ID = "portrait-24"
 
 
 def list_presets(root, **filters):
@@ -18,7 +21,9 @@ def list_presets(root, **filters):
     return [preset for preset in presets if all(preset.get(field) == value for field, value in active.items())]
 
 
-def resolve_preset(root, preset_id="default"):
+def resolve_preset(root, preset_id=DEFAULT_PRESET_ID):
+    if preset_id == "default":
+        preset_id = DEFAULT_PRESET_ID
     for preset in list_presets(root):
         if preset["id"] == preset_id:
             fixtures = (Path(root) / "fixtures/demo").resolve()

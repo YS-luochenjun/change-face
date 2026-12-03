@@ -53,7 +53,7 @@ def plan_shots(metadata, person_changes=()):
     return {"threshold": CUT_THRESHOLD, "frame_count": len(timestamps), "segments": segments}
 
 
-def extract_shots(runtime, source, directory, person_changes=(), fractions=()):
+def extract_shots(runtime, source, directory, person_changes=(), *, sample_interval=None):
     ffmpeg = [
         runtime.bin / "ffmpeg.exe", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
         "-protocol_whitelist", "file", "-i", source, "-map", "0:V:0",
@@ -65,16 +65,22 @@ def extract_shots(runtime, source, directory, person_changes=(), fractions=()):
         "metadata=mode=print:key=lavfi.scd.score:file=-",
         "-fps_mode", "passthrough", "-f", "null", "-",
     ], metadata, 900)
-    result = plan_shots(metadata.read_text(encoding="utf-8"), person_changes)
+    metadata_text = metadata.read_text(encoding="utf-8")
+    result = plan_shots(metadata_text, person_changes)
     segments = result["segments"]
     samples = segments
-    if fractions:
+    if sample_interval is not None:
         samples = []
-        timestamps = [float(match[2]) for match in FRAME_METADATA.finditer(metadata.read_text(encoding="utf-8"))]
+        timestamps = [float(match[2]) for match in FRAME_METADATA.finditer(metadata_text)]
         for segment in segments:
             start = segment["start_frame"]
-            span = segment["last_frame"] - start
-            frames = {segment["frame"], *(start + round(span * fraction) for fraction in fractions)}
+            frame_count = segment["last_frame"] - start + 1
+            seconds = segment["last_frame_seconds"] - segment["start_seconds"]
+            count = min(frame_count, max(3, math.ceil(seconds / sample_interval)))
+            frames = {
+                start + (frame_count * (2 * index + 1) - 1) // (2 * count) for index in range(count)
+            }
+            frames.add(segment["frame"])
             for frame in sorted(frames):
                 image = f"sample-{len(samples) + 1:06d}.png"
                 samples.append({
@@ -84,18 +90,57 @@ def extract_shots(runtime, source, directory, person_changes=(), fractions=()):
                 if frame == segment["frame"]:
                     segment["image"] = image
         result["samples"] = samples
-    selection = "+".join(f"eq(n,{sample['frame']})" for sample in samples)
-    filter_file = directory / "select.filter"
-    filter_file.write_text(f"select='{selection}'", encoding="ascii")
-    runtime.run([
-        *ffmpeg, "-/filter:v", filter_file, "-fps_mode", "passthrough",
-        "-frames:v", len(samples), "-start_number", "1", directory / "sample-%06d.png",
-    ], directory / "sample.log", 900)
-    if any(not (directory / sample["image"]).is_file() for sample in samples):
-        raise ValueError("FFmpeg did not extract every selected frame")
+    extract_frames(runtime, source, directory, samples, "sample", 1)
     result["input"] = str(source)
     (directory / "shots.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
+
+
+def extract_frames(runtime, source, directory, samples, prefix, start_number):
+    selection = "+".join(f"eq(n,{sample['frame']})" for sample in samples)
+    filter_file = directory / f"{prefix}.filter"
+    filter_file.write_text(f"select='{selection}'", encoding="ascii")
+    runtime.run([
+        runtime.bin / "ffmpeg.exe", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-y",
+        "-protocol_whitelist", "file", "-i", source, "-map", "0:V:0",
+        "-/filter:v", filter_file, "-fps_mode", "passthrough",
+        "-frames:v", len(samples), "-start_number", start_number, directory / f"{prefix}-%06d.png",
+    ], directory / f"{prefix}.log", 900)
+    if any(not (directory / sample["image"]).is_file() for sample in samples):
+        raise ValueError("FFmpeg did not extract every selected frame")
+
+
+def supplement_samples(runtime, source, directory, shots, gaps, *, limit=24, per_shot=4):
+    samples = shots["samples"]
+    timestamps = [float(match[2]) for match in FRAME_METADATA.finditer(
+        (directory / "scene-timeline.log").read_text(encoding="utf-8")
+    )]
+    if len(timestamps) != shots["frame_count"]:
+        raise ValueError("Supplemental sampling requires the original scene timeline")
+    additional = []
+    for shot in shots["segments"]:
+        segment = shot["segment"]
+        if segment not in gaps or len(additional) >= limit:
+            continue
+        existing = {sample["frame"] for sample in samples if sample["segment"] == segment}
+        ordered = [shot["start_frame"], *sorted(existing), shot["last_frame"]]
+        candidates = []
+        for first, last in zip(ordered, ordered[1:]):
+            middle = (first + last) // 2
+            if middle not in existing:
+                candidates.append((last - first, middle))
+        frames = sorted(frame for _, frame in sorted(candidates, key=lambda item: (-item[0], item[1]))[
+            :min(per_shot, limit - len(additional))
+        ])
+        for frame in frames:
+            additional.append({
+                "segment": segment, "frame": frame, "seconds": timestamps[frame],
+                "image": f"supplement-{len(additional) + 1:06d}.png",
+            })
+    if additional:
+        extract_frames(runtime, source, directory, additional, "supplement", 1)
+        shots["samples"] = sorted([*samples, *additional], key=lambda sample: sample["frame"])
+    return len(additional)
 
 
 def review_shots(root, file, person_changes=()):

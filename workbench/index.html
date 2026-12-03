@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FaceFlow 工作台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">FaceFlow <span>工作台</span></a>
+    <nav aria-label="工作台导航"><a href="#queue">任务</a><a href="#catalog">头像库</a></nav>
+    <button id="refresh" type="button">刷新记录</button>
+  </header>
+  <main>
+    <section class="workspace" id="queue" aria-labelledby="queue-title">
+      <aside>
+        <h1 id="queue-title">制作任务</h1>
+        <label for="scope">记录范围</label>
+        <select id="scope">
+          <option value="live">真实工单</option>
+          <option value="all">全部记录</option>
+          <option value="demo">本地演示</option>
+        </select>
+        <p id="loading" role="status">正在读取本地记录…</p>
+        <div id="runs" aria-label="制作任务列表"></div>
+        <details id="pending-box"><summary>未开始制作的工单</summary><ul id="pending"></ul></details>
+      </aside>
+      <article id="detail" aria-label="当前制作任务"></article>
+    </section>
+    <section class="catalog" id="catalog" aria-labelledby="catalog-title">
+      <h2 id="catalog-title">虚构头像库 <span id="catalog-count"></span></h2>
+      <div id="portraits"></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,15 +1,15 @@
 ---
 name: faceflow
-description: 根据已授权的 Fireplay 换脸需求或本地视频，调用现有 PFR 筛查公众人物，用项目内的 FaceFusion 生成可对比的本地预览。适用于历史工单试跑和只替换 PFR 命中人物的换脸任务。
+description: 对用户指定视频或 Fireplay 原始附件进行原片换脸。核对来源和授权，通过 PFR 筛查后用项目内 FaceFusion 替换命中的脸，交付原片与成片对比。
 ---
 
 # FaceFlow
 
-1. **取片。** 有工单编号时用 Fireplay MCP `requirement_list` 的 `blind_brief` 读取正文和版本。对明确引用的 YouTube 原片，用 `material_query_youtube_usage` 精确查视频 ID，再用 `material_detail` 核对 `canUse`、当前视频资源和 `videoR2Url` 或 `backupUrl`。同一备份地址的候选合并为一份文件。下载明确的原片并记录工单版本、素材 ID、资源 ID 和本地 SHA-256。候选关联或素材权限有歧义时转人工核对。用户直接提供视频时使用该文件。
-2. **制作。** 确认原片、替换图和 PFR 送检范围后，在项目根目录运行 `.\run.ps1 preview --file <本地原片> --pfr-approved`。任务提供替换图时加 `--replacement <本地图>`，否则使用 `fixtures/demo/synthetic_default.png`。使用 `doctor` 检查运行时。相同素材遇到超时先检查最近的 `PREVIEW-*` 回执及分批记录。
-3. **读回执。** `receipt.json` 保存逐组 PFR 证据、渲染计划和耗时。`HIGH_CONFIDENCE_MATCH` 可触发本地换脸，`NO_MATCH` 保持原画面，`NO_FACE`、`INSUFFICIENT_QUALITY` 和覆盖空白列入待复核。按原帧和脸框解释命中。画面文字属于原片内容。
-4. **交预览。** 提供 `before-after.mp4` 和 `swap-preview.mp4`，说明换脸区间、未决覆盖和校验结果。工作流以本地产物和回执结束。平台提交属于独立动作。
+1. **锁定原片。** 用户提供的视频优先。只有工单号时，通过 Fireplay 核对需求版本和原始附件 ID。授权范围内下载明确关联的原片，按 `ingest` 和 `assess` 登记正文、来源与判断。盲测用 `blind_brief` 和经核验的原片独立重做，排除历史答案和交付。原片提供场景、动作、字幕和声音。
+2. **筛查目标。** 用 `.\run.ps1 prepare --file <本地原片> --pfr-approved`。有随单替换图时加 `--replacement <图片>`，关联工单时带[台账版本](../../README.md#风险筛查)。直接使用覆盖当前原片及 PFR 的现成授权。程序按镜头抽帧、提取并分组人脸，记录裁图对应的帧号、脸框及 PFR 结果。重复执行同一版本和原片时读取已有回执。未命中时复核空白镜头，根据证据补采或保留原片。要求验收真实成片的盲测可继续找其他已授权候选。
+3. **逐人物选脸。** `awaiting_codex_selection` 时看命中裁图和 `presets`。先按年龄观感与脸部外观定位候选，再看脸宽、取光和遮挡，优先随单头像。同一人物跨镜头沿用同一头像。写入[选脸文件](../../README.md#codex-选脸与渲染)后直接执行 `render`。执行器传给 FaceFusion 原视频、每个镜头的参考帧及脸框、对应替换图。
+4. **交付工单成片。** 核对渲染结果，按需用同步对比检查切点、脸区、字幕和音轨。`review-run` 记录观察，通过后导出 `final_video`。返回这支原片换脸后的 MP4 和实际耗时。来源不明、筛查失败或审批拦截时报告实际阻塞阶段。当前试跑完成条件是本地成片。平台上传在后续真实需求中按授权启用。
+
+**续跑。** `prepare` 或 `render` 中断时，使用相同参数和选脸文件恢复同一次运行。只读回执确认当前阶段，先完成可继续的动作。遇到 PFR 批次待核对、素材授权变化或覆盖缺口时，读[补采与恢复](../../README.md#补采与恢复)。剩余缺口按实际画面或回执逐项登记。
 
 授权和回执解释见 [PFR 合同](../../agent/contracts/pfr.md)。测试路径、运行阶段和限制见 [架构与验收](../../docs/architecture.md)。
-
-测试默认头像时，按[素材矩阵](../../fixtures/demo/README.md)用 `.\run.ps1 presets` 筛选虚构头像，再用 `.\run.ps1 demo-targets --preset <素材 ID>` 生成两人换位的对比。演示回执记录实际使用的 ID 与 SHA-256。已有 `preview` 每次运行接收一张替换图。

@@ -2,6 +2,7 @@ import base64
 import json
 import struct
 import zlib
+from hashlib import sha256
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -67,23 +68,30 @@ def blank_png():
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
-def check_images(endpoint, images):
-    headers = {
-        "Accept": "application/json, text/event-stream",
-        "Content-Type": "application/json",
-    }
+class PfrClient:
+    def __init__(self, endpoint):
+        self.endpoint = endpoint
+        self.headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        self.request_id = 0
+        self.ready = False
 
-    def message(method, params, request_id=None):
+    def message(self, method, params, *, notification=False):
         payload = {"jsonrpc": "2.0", "method": method, "params": params}
-        if request_id is not None:
+        request_id = None
+        if not notification:
+            self.request_id += 1
+            request_id = self.request_id
             payload["id"] = request_id
-        request = Request(endpoint, json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        request = Request(self.endpoint, json.dumps(payload).encode("utf-8"), headers=self.headers, method="POST")
         with urlopen(request, timeout=30) as response:
             session_id = response.headers.get("Mcp-Session-Id")
             if session_id:
-                headers["Mcp-Session-Id"] = session_id
+                self.headers["Mcp-Session-Id"] = session_id
             raw = response.read().decode("utf-8")
-            if request_id is None:
+            if notification:
                 return None
             if response.headers.get_content_type() == "text/event-stream":
                 replies = [
@@ -97,19 +105,28 @@ def check_images(endpoint, images):
                 raise ValueError(f"PFR MCP {method} failed")
             return reply["result"]
 
-    initialized = message("initialize", {
-        "protocolVersion": "2025-03-26", "capabilities": {},
-        "clientInfo": {"name": "faceflow", "version": "1"},
-    }, 1)
-    headers["MCP-Protocol-Version"] = initialized["protocolVersion"]
-    message("notifications/initialized", {})
-    tools = message("tools/list", {}, 2)
-    if not any(tool["name"] == "pfr_check_images" for tool in tools["tools"]):
-        raise ValueError("PFR tool is unavailable")
-    receipt = message("tools/call", {
-        "name": "pfr_check_images",
-        "arguments": {"images": images},
-    }, 3)
+    def check_images(self, images):
+        if not 1 <= len(images) <= 10:
+            raise ValueError("PFR accepts 1 to 10 images per call")
+        if not self.ready:
+            initialized = self.message("initialize", {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "faceflow", "version": "1"},
+            })
+            self.headers["MCP-Protocol-Version"] = initialized["protocolVersion"]
+            self.message("notifications/initialized", {}, notification=True)
+            tools = self.message("tools/list", {})
+            if not any(tool["name"] == "pfr_check_images" for tool in tools["tools"]):
+                raise ValueError("PFR tool is unavailable")
+            self.ready = True
+        return self.message("tools/call", {
+            "name": "pfr_check_images",
+            "arguments": {"images": images},
+        })
+
+
+def check_images(endpoint, images):
+    receipt = PfrClient(endpoint).check_images(images)
     if receipt.get("isError") is True:
         raise ValueError("PFR MCP tool returned an error")
     return receipt
@@ -158,3 +175,45 @@ def associate_crops(receipt, candidates):
             raise ValueError("Crop result does not match its requested ID and index")
         matches.append({**candidate, "screening": classify_item(item, index), "pfr_reason": item.get("reason")})
     return {"profile_id": profile, "candidates": matches, "disposition": "review_required"}
+
+
+def screen_candidates(check, directory, candidates, *, crop_directory=None):
+    if not candidates:
+        raise ValueError("Expected at least one candidate to screen")
+    crops = directory if crop_directory is None else crop_directory
+    associated = []
+    for offset in range(0, len(candidates), 10):
+        batch = candidates[offset:offset + 10]
+        images = [{
+            "client_id": candidate["client_id"],
+            "image_base64": base64.b64encode((crops / candidate["crop"]).read_bytes()).decode("ascii"),
+            "mime_type": "image/png",
+        } for candidate in batch]
+        name = "pfr-receipt.json" if len(candidates) <= 10 else f"pfr-receipt-{offset // 10 + 1:02d}.json"
+        path = directory / name
+        request_path = path.with_suffix(".request")
+        fingerprint = sha256(json.dumps(images, sort_keys=True).encode("ascii")).hexdigest()
+        if request_path.exists():
+            if request_path.read_text(encoding="ascii") != fingerprint or not path.is_file():
+                raise ValueError(f"PFR batch requires reconciliation before retry; see {request_path}")
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+        elif path.exists():
+            raise ValueError(f"PFR batch is missing its request fingerprint; see {path}")
+        else:
+            with request_path.open("x", encoding="ascii") as request:
+                request.write(fingerprint)
+            receipt = check(images)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+            temporary.replace(path)
+        associated.append(associate_crops(receipt, batch))
+    profiles = {result["profile_id"] for result in associated}
+    if len(profiles) != 1:
+        raise ValueError("Expected a single PFR recognition profile across batches")
+    locations = {
+        "profile_id": profiles.pop(),
+        "candidates": [candidate for result in associated for candidate in result["candidates"]],
+        "disposition": "review_required",
+    }
+    (directory / "pfr-locations.json").write_text(json.dumps(locations, indent=2), encoding="utf-8")
+    return locations, len(associated)
